@@ -165,7 +165,7 @@ footer{margin-top:56px;color:var(--leise);font-size:13px}
 <div id="kmeldung" role="status"></div>
 <script>
 "use strict";
-const APP_VER=2,APP_ADRESSE="https://turbach87.github.io/Buch-Bibliothek/";
+const APP_VER=3,APP_ADRESSE="https://turbach87.github.io/Buch-Bibliothek/";
 const LOKAL=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $=s=>document.querySelector(s),J=JSON.stringify;
 const txt=s=>String(s??"").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
@@ -283,14 +283,15 @@ function ausMarc(rec){
   x.ausgabe=/hardback|gebunden|hardcover/i.test(form)?"Gebunden":/paperback|taschenb/i.test(form)?"Taschenbuch":"";
   const thema=alle("926").map(d=>[sub(d,"a"),sub(d,"x"),sub(d,"o")]),wn=frei.map(f=>f.match(/^\(VLB-WN\)(\d{4}):?\s*(?:[^/]*\/)?\s*(.*)$/)).find(Boolean);
   const gatt=subs("655","a"),m={wn:wn&&[wn[1],wn[2]],frei,thema,gatt,fach:[...subs("082","a"),...subs("084","a")]};
-  x.art=einordnen(m);if(wn?.[1][0]==="4")x.online=true;   // Kalender
+  x.art=einordnen(m);x.ware=/[79]/.test(wn?.[1][0]);   // Kalender, Tassen, Plüsch und Ähnliches
   const sach=thema.filter(q=>q[2]==="93"&&!/themen, stoffe|erzählerisches thema/i.test(q[1])).map(q=>q[1]);
   x.g=genresAus([(wn?.[2]||"").replace(/Comic, Cartoon, Humor, Satire\/?/i,""),...gatt,...sach,...frei.filter(f=>f[0]!=="(")
     .filter(f=>GENRES.some(([n])=>platt(n)===platt(f)))].join("|").toLowerCase()).slice(0,6);
+  if(!/Reise|Sachbuch|Bildband|Ratgeber/.test(x.art))x.g=x.g.filter(g=>g!=="Reise");
   x.w=eindeutig([...[...subs("650","a"),...subs("689","a")].map(name),...frei.filter(f=>f[0]!=="(").flatMap(f=>f.split(/[;,]/)),
     ...thema.filter(q=>q[2]==="94"||/themen, stoffe|erzählerisches thema/i.test(q[1])).map(q=>q[1].replace(/^.*: /,""))]).filter(w=>!RAUSCHEN.test(w)&&w.length<60).slice(0,30);
   // Bei Manga und Comic kennt man das Buch unter dem Namen der Reihe
-  if(/Manga|Comic/.test(x.art)&&x.reihe&&x.band&&!platt(x.t).includes(platt(x.reihe))){x.u=x.t+(x.u?". "+x.u:"");x.t=x.reihe+" "+x.band}
+  if(/Manga|Comic/.test(x.art)&&x.reihe&&x.band&&!platt(x.t).startsWith(platt(x.reihe))){x.u=x.t+(x.u?". "+x.u:"");x.t=x.reihe+" "+x.band}
   x.text=subs("520","a").sort((a,b)=>b.length-a.length)[0]||"";
   x.klappe=alle("856").some(d=>/Inhaltstext/.test(sub(d,"3")));
   return x;
@@ -493,7 +494,7 @@ async function ausFoto(datei){
 
 /* ---------- Hinzufügen ---------- */
 let funde=[];   // {isbn,id,art:"sucht"|"neu"|"da"|"offen"|"fehlt"}
-function neuDialog(){
+function neuDialog(kamera=true){
   funde=[];letzter="";
   $("#neu").innerHTML=`<h2 id="ntitel">Buch hinzufügen</h2><p class="leise">Scanne den Strichcode auf der Rückseite. Du kannst mehrere Bücher nacheinander scannen, sie landen direkt im Regal.</p>
     <div class="reihe2" style="margin-top:0"><button class="knopf" id="kstart">Kamera starten</button><button class="knopf zweit" id="kfoto">Foto vom Strichcode</button><input id="kdatei" type="file" accept="image/*" hidden></div>
@@ -502,7 +503,7 @@ function neuDialog(){
     <p class="meldung" id="nmeldung" role="status"></p><ul class="fund" id="nfunde"></ul><div id="ntreffer"></div>
     <div class="reihe2"><button class="knopf zweit" data-hand="">Von Hand eintragen</button></div><button class="zu" aria-label="Schließen">×</button>`;
   $("#neu").showModal();
-  if(matchMedia("(pointer:coarse)").matches)kameraAn();else $("#neingabe").focus();
+  if(kamera&&matchMedia("(pointer:coarse)").matches)kameraAn();else $("#neingabe").focus();
 }
 function zeigeFunde(){
   const e=$("#nfunde");if(!e)return;
@@ -529,15 +530,35 @@ async function aufnehmen(isbn){
   zeigeFunde();
 }
 let angebot=[];
+// Wörter, die das Buch nur beschreiben: Danach fragt die App nicht, denn in den Buchdaten stehen sie oft nicht
+const BEIWORT={manga:/Manga/,mangas:/Manga/,manhwa:/Manga/,comic:/Comic/,comics:/Comic/,roman:/Roman|Fiction|Fantasy|Krimi/,sachbuch:/Sachbuch/,kochbuch:/Kochbuch/,buch:/./,band:/./,bd:/./,nr:/./,teil:/./,vol:/./,volume:/./};
+async function buchSuche(q){
+  const alle=q.replace(/["()=<>/*?\\.,:;!]/g," ").split(/\s+/).filter(s=>/[\p{L}\p{N}]/u.test(s)&&!/^(and|or|not|und)$/i.test(s)).slice(0,10);
+  const zahlen=alle.filter(s=>/^\d{1,3}$/.test(s)),bei=alle.filter(s=>BEIWORT[platt(s)]);let w=alle.filter(s=>!zahlen.includes(s)&&!bei.includes(s)&&s.length>1);
+  if(!w.length)w=alle;if(!w.length)return null;
+  const frage=(feld,l)=>l.map(s=>`${feld}="${s}"`).join(" and ")+" and mat=books";
+  const fragen=[frage("WOE",w),frage("tit",w)];if(zahlen.length&&w!==alle)fragen.push(frage("WOE",[...w,...zahlen]));
+  const r=await Promise.allSettled(fragen.map(f=>dnb(f,100))),gut=r.filter(x=>x.status==="fulfilled");
+  if(!gut.length)throw r[0].reason;
+  const da=new Set(),glatt=t=>platt(t).replace(/[^\p{L}\p{N}]+/gu," ").trim(),punkte=x=>{
+    const t=glatt(x.t),nr=(x.band.match(/\d+/)||t.match(/\d+$/)||[])[0];
+const aut=glatt(x.a.join(" ")),imTitel=w.filter(s=>t.includes(glatt(s))),vomAutor=w.filter(s=>!t.includes(glatt(s))&&aut.includes(glatt(s))),kern=glatt(imTitel.join(" ")),tk=glatt(ohneArtikel(x.t)),kk=glatt(ohneArtikel(imTitel.join(" ")));
+    return imTitel.length*2+vomAutor.length*3-(w.length-imTitel.length-vomAutor.length)*2+(kk&&tk.startsWith(kk)?3:kern&&t.includes(kern)?1:0)+(kk&&tk===kk?1:0)+(/Deutsch/.test(x.spr)?2:0)
+      +(zahlen.length&&w!==alle&&nr&&zahlen.some(z=>+z===+nr)?6:0)+(bei.some(b=>BEIWORT[platt(b)].test(x.art))?2:0)};
+  return gut.flatMap(x=>x.value).filter(x=>{
+    if(x.online||x.ware||x.t==="Ohne Titel"||!x.seiten&&!x.isbn)return false;
+    const k=x.isbn||glatt(x.t)+x.jahr;return !da.has(k)&&da.add(k);
+  }).map(x=>[punkte(x),x]).sort((a,b)=>b[0]-a[0]||vergl(glatt(a[1].t),glatt(b[1].t))||b[1].jahr-a[1].jahr).slice(0,60).map(x=>x[1]);
+}
 async function titelSuche(q){
-  const m=$("#nmeldung"),z=$("#ntreffer"),w=q.replace(/["()=<>/*?\\]/g," ").split(/\s+/).filter(s=>s.length>1&&!/^(and|or|not|und)$/i.test(s)).slice(0,8);
-  if(!w.length)return m.textContent="Gib eine ISBN, einen Titel oder einen Autor ein.";
+  const m=$("#nmeldung"),z=$("#ntreffer");
   m.textContent="Suche bei der Deutschen Nationalbibliothek …";z.innerHTML="";
-  try{angebot=(await dnb(w.map(s=>`WOE="${s}"`).join(" and ")+" and mat=books",50)).filter(x=>!x.online&&x.t!=="Ohne Titel").slice(0,25)}
+  try{angebot=await buchSuche(q)}
   catch(e){return m.textContent="Die Suche hat gerade nicht geklappt. Prüfe dein Internet und versuche es noch einmal."}
+  if(!angebot){angebot=[];return m.textContent="Gib eine ISBN, einen Titel oder einen Autor ein."}
   if(!$("#neu").open)return;
   m.textContent=angebot.length?"":"Nichts gefunden. Versuche weniger Wörter oder trage das Buch von Hand ein.";
-  z.innerHTML=angebot.length?`<h3>Welche Ausgabe hast du?</h3><ul class="fund">${angebot.map((x,i)=>`<li><div><strong>${txt(x.t)}</strong><small>${txt([x.a.map(name).join(", "),x.verlag,x.jahr,x.ausgabe].filter(Boolean).join(" · "))}</small></div><button class="knopf zweit" data-nimm="${i}">Ins Regal</button></li>`).join("")}</ul>`:"";
+  z.innerHTML=angebot.length?`<h3>Welche Ausgabe hast du?</h3><ul class="fund">${angebot.map((x,i)=>`<li><div><strong>${txt(x.t)}</strong><small>${txt([x.a.map(name).join(", "),x.verlag,x.jahr,x.ausgabe,x.isbn].filter(Boolean).join(" · "))}</small></div><button class="knopf zweit" data-nimm="${i}">Ins Regal</button></li>`).join("")}</ul>`:"";
 }
 
 /* ---------- Anzeige ---------- */
@@ -590,7 +611,7 @@ function zeichne(){
   for(const b of document.querySelectorAll("[data-sicht]"))b.setAttribute("aria-pressed",b.dataset.sicht===EINST.sicht);
   const gefiltert=F.art||F.genre||F.autor||F.stand||$("#suche").value.trim();
   $("#treffer").innerHTML=gefiltert&&alle.length?`${l.length===1?"1 Buch":l.length+" Bücher"} gefunden <button data-alles>Alle zeigen</button>`:"";
-  if(!l.length){$("#inhalt").innerHTML=alle.length?`<div class="leer"><h2>Kein Buch passt dazu</h2><p>Nimm ein Wort oder einen Filter weg.</p></div>`:`<div class="leer"><h2>Dein Regal ist noch leer</h2><p>Scanne den Strichcode auf der Rückseite eines Buchs oder tippe die ISBN ein. Cover, Inhalt, Autor und Genre kommen von selbst dazu.</p><button class="knopf" data-neu>Erstes Buch hinzufügen</button></div>`;return}
+  if(!l.length){$("#inhalt").innerHTML=alle.length?`<div class="leer"><h2>Kein Buch passt dazu</h2><p>Die Suche oben schaut nur in dein eigenes Regal. Nimm ein Wort oder einen Filter weg oder suche das Buch zum Hinzufügen.</p>${$("#suche").value.trim()?`<button class="knopf" data-draussen>„${txt($("#suche").value.trim())}“ zum Hinzufügen suchen</button>`:""}</div>`:`<div class="leer"><h2>Dein Regal ist noch leer</h2><p>Scanne den Strichcode auf der Rückseite eines Buchs oder tippe die ISBN ein. Cover, Inhalt, Autor und Genre kommen von selbst dazu.</p><button class="knopf" data-neu>Erstes Buch hinzufügen</button></div>`;return}
   const k=new Map(l.map(x=>[x,S.key(x)]));
   l.sort((a,b)=>{const p=k.get(a),q=k.get(b);return (typeof p==="number"?p-q:vergl(p,q))||vergl(a.reihe&&a.reihe===b.reihe?a.band:"",a.reihe&&a.reihe===b.reihe?b.band:"")||vergl(ohneArtikel(a.t),ohneArtikel(b.t))});
   if(EINST.sicht==="liste"){
@@ -751,6 +772,7 @@ document.addEventListener("click",ev=>{
   if(b=z(".zu"))return b.closest("dialog").close();
   if(ev.target.matches("dialog")&&ev.target.id!=="form"){const r=ev.target.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)return ev.target.close()}
   if(z("#hinzu,[data-neu]"))return neuDialog();
+  if(z("[data-draussen]")){const q=$("#suche").value.trim();neuDialog(false);$("#neingabe").value=q;return $("#nform").requestSubmit()}
   if(z("#zahnrad"))return einstellungen();
   if(b=z("[data-art]")){F.art=b.dataset.art;return zeichne()}
   if(b=z("[data-sicht]")||z("[data-sortiere]")){if(b.dataset.sicht)EINST.sicht=b.dataset.sicht;else EINST.sort=b.dataset.sortiere;try{localStorage.setItem("buch-ansicht",J(EINST))}catch(e){}return zeichne()}
