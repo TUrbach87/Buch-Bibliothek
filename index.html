@@ -68,6 +68,7 @@ select{background:var(--flaeche);border:1px solid var(--linie);border-radius:8px
 .r span{flex:0 0 auto;max-inline-size:38%;font-size:11px;line-height:1.1;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .huelle .cover{position:absolute;top:0;left:100%;height:100%;width:auto;transform-origin:0 50%;transform:rotateY(90deg);backface-visibility:hidden}
 @media(prefers-reduced-motion:no-preference) and (hover:hover){.ruecken:hover{--vor:70px;--dreh:-58deg;z-index:3;transition:--vor .24s ease-out,--dreh .42s cubic-bezier(.2,.7,.3,1) .14s}}
+.ruecken.raus{--vor:70px;--dreh:-58deg;z-index:4;transition:--vor .24s ease-out,--dreh .42s cubic-bezier(.2,.7,.3,1) .14s}
 @media(prefers-reduced-motion:reduce){.ruecken:hover .r{box-shadow:inset 0 0 0 2px #fffc}}
 
 .cover{position:relative;display:block;aspect-ratio:var(--v,.65);border-radius:2px 5px 5px 2px;overflow:hidden;background:var(--f,#2b3a4a);color:var(--s,#fff);box-shadow:inset 0 0 0 1px #ffffff1f,0 6px 18px #0007;text-align:left}
@@ -165,7 +166,7 @@ footer{margin-top:56px;color:var(--leise);font-size:13px}
 <div id="kmeldung" role="status"></div>
 <script>
 "use strict";
-const APP_VER=4,APP_ADRESSE="https://turbach87.github.io/Buch-Bibliothek/";
+const APP_VER=5,APP_ADRESSE="https://turbach87.github.io/Buch-Bibliothek/";
 const LOKAL=/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 const $=s=>document.querySelector(s),J=JSON.stringify;
 const txt=s=>String(s??"").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
@@ -201,7 +202,7 @@ const IDOK=/^\w{5,40}$/,BILDOK=/^data:image\/(webp|png|jpeg);base64,[\w+/=]+$/;
 const str=(v,n)=>String(v??"").slice(0,n),lst=(v,n)=>Array.isArray(v)?v.slice(0,n).map(x=>str(x,120)).filter(Boolean):[],zl=v=>Number.isFinite(+v)&&+v>0?+v:0;
 const pruefeBuch=(v,id)=>!v||!IDOK.test(id)?null:{id,isbn:str(v.isbn,13).replace(/\D/g,""),t:str(v.t,300)||"Ohne Titel",u:str(v.u,400),a:lst(v.a,12),art:ARTEN.includes(v.art)?v.art:"Sonstiges",g:lst(v.g,12),w:lst(v.w,40),
   reihe:str(v.reihe,200),band:str(v.band,30),verlag:str(v.verlag,200),jahr:str(v.jahr,4),seiten:zl(v.seiten),hoehe:zl(v.hoehe),ausgabe:str(v.ausgabe,60),spr:str(v.spr,60),c:str(v.c,300),text:str(v.text,12000),idn:/^[\dX]{6,12}$/.test(v.idn)?v.idn:"",
-  am:zl(v.am),stand:Math.min(2,zl(v.stand)|0),sterne:Math.min(5,zl(v.sterne)|0),notiz:str(v.notiz,2000),...(v.offen?{offen:1}:{}),...(v.textda?{textda:1}:{})};
+  am:zl(v.am),stand:Math.min(2,zl(v.stand)|0),sterne:Math.min(5,zl(v.sterne)|0),notiz:str(v.notiz,2000),...(v.offen?{offen:1}:{}),...(v.mehr?{mehr:1}:{}),...(v.textda?{textda:1}:{})};
 const pruefeBild=v=>v&&BILDOK.test(v.d)&&v.d.length<85000?{d:v.d,f:/^#[0-9a-f]{6}$/i.test(v.f)?v.f:"#2b3a4a",v:Math.min(1.8,Math.max(.4,+v.v||.65)),...(v.eigen?{eigen:1}:{})}:null;
 const pruefe=(k,v)=>{const [a,id]=k.split("/");return a==="buch"?pruefeBuch(v,id):a==="bild"&&IDOK.test(id||"")?pruefeBild(v):null};
 
@@ -378,11 +379,21 @@ async function ergaenzen(id){   // Cover und Klappentext nachladen
     }catch(e){}
   }finally{inArbeit.delete(id)}
 }
-async function nachholen(){   // ohne Internet Eingescanntes und fehlende Cover oder Texte
-  for(const x of buecher()){
-    if(x.offen)try{const d=await nachschlagen(x.isbn);if(d&&buch(x.id)?.offen){await setze("buch/"+x.id,neuesBuch(d,x));auffrischen(x.id)}}catch(e){return}
-    if(Date.now()-(gesucht.get(x.id)||0)>36e5&&(x.isbn&&!bild(x.id)||x.idn&&!x.text&&!x.textda))await ergaenzen(x.id);
-  }
+let holtNach=false,nochmal=false;
+async function nachholen(){   // ohne Internet Eingescanntes, Bücher aus Excel und fehlende Cover oder Texte
+  if(holtNach){nochmal=true;return}holtNach=true;
+  try{for(const {id} of buecher()){
+    let x=buch(id);if(!x)continue;
+    if(x.offen||x.mehr)try{
+      const d=await nachschlagen(x.isbn),y=buch(id);
+      if(y?.offen&&d)await setze("buch/"+id,neuesBuch(d,y));
+      else if(y?.mehr){const {mehr,...z}=y;   // nur Leeres füllen, Eigenes bleibt
+        if(d)for(const f of ["u","a","g","w","reihe","band","verlag","jahr","seiten","hoehe","ausgabe","spr","c","text","idn"])if(!z[f]||Array.isArray(z[f])&&!z[f].length)z[f]=d[f];
+        if(d&&z.art==="Sonstiges")z.art=d.art;await setze("buch/"+id,pruefeBuch(z,id))}
+      auffrischen(id);x=buch(id);
+    }catch(e){if(e.name==="TypeError"||e.name==="AbortError")return;console.error(e)}
+    if(x&&Date.now()-(gesucht.get(id)||0)>36e5&&(x.isbn&&!bild(id)||x.idn&&!x.text&&!x.textda))await ergaenzen(id);
+  }}finally{holtNach=false;if(nochmal){nochmal=false;nachholen()}}
 }
 const neuesBuch=(d,alt={})=>{const {offen,...rest}=alt,id=alt.id||d.isbn||"x"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);return pruefeBuch({...d,am:Date.now(),...(alt.id?{am:rest.am,stand:rest.stand,sterne:rest.sterne,notiz:rest.notiz}:{})},id)};
 
@@ -624,7 +635,7 @@ function zeichne(){
 }
 let zeichenUhr=0;
 function auffrischen(id){
-  clearTimeout(zeichenUhr);zeichenUhr=setTimeout(zeichne,250);
+  clearTimeout(zeichenUhr);zeichenUhr=setTimeout(function neu(){if(document.querySelector(".ruecken.raus"))zeichenUhr=setTimeout(neu,400);else zeichne()},250);   // ein herausgezogenes Buch nicht wegzeichnen
   if($("#neu").open)zeigeFunde();
   if($("#buch").open&&$("#buch").dataset.id===id&&!$("#buch textarea:focus")){const y=$("#buch").scrollTop;detail(id);$("#buch").scrollTop=y}
 }
@@ -676,6 +687,130 @@ async function wegnehmen(id){
   const x=buch(id),b=R.get("bild/"+id);await setze("buch/"+id,null);await setze("bild/"+id,null,!b?.v?.eigen);
   $("#buch").close();zeichne();if($("#neu").open)zeigeFunde();
   melde(`„${x.t}“ ist aus dem Regal genommen.`,async()=>{await setze("buch/"+id,x);if(b?.v)await setze("bild/"+id,b.v,!b.v.eigen);zeichne()});
+}
+
+/* ---------- Excel: .xlsx ist ein ZIP mit XML-Dateien, dafür braucht es keine fremde Bibliothek ---------- */
+const Excel=(()=>{
+  const SP=[["Titel",38,x=>x.t],["Untertitel",30,x=>x.u],["Autoren",28,x=>x.a.map(name).join("; ")],["Buchart",18,x=>x.art],["Genres",28,x=>x.g.join(", ")],["Reihe",24,x=>x.reihe],["Band",8,x=>x.band],["Verlag",22,x=>x.verlag],["Jahr",8,x=>+x.jahr||""],["Seiten",8,x=>x.seiten||""],["ISBN",16,x=>x.isbn],["Sprache",12,x=>x.spr],["Ausgabe",14,x=>x.ausgabe],["Gelesen",16,x=>STAND[x.stand]],["Sterne",8,x=>x.sterne||""],["Notiz",36,x=>x.notiz],["Schlagwörter",40,x=>x.w.join(", ")],["Inhalt",60,x=>x.text],["Im Regal seit",14,x=>new Date(x.am)],["Interne Nummer (nicht ändern)",30,x=>x.id]];
+  // Spaltennamen, die beim Import erkannt werden
+  const NAMEN={t:["titel","title","buchtitel","name","buch"],u:["untertitel","subtitle"],a:["autoren","autor","author","authors","autorin","verfasser"],art:["buchart","art","kategorie","typ"],g:["genres","genre"],reihe:["reihe","serie","series"],band:["band","nr","nummer","bandnummer"],verlag:["verlag","publisher"],jahr:["jahr","erscheinungsjahr","year"],seiten:["seiten","seitenzahl","pages"],isbn:["isbn","isbn13","isbn10","ean","isbn 13","isbn 10"],spr:["sprache","language"],ausgabe:["ausgabe","einband","format"],stand:["gelesen","status","lesestatus"],sterne:["sterne","bewertung","rating"],notiz:["notiz","notizen","meinung","kommentar"],w:["schlagworter","schlagwort","schlagworte","tags"],text:["inhalt","beschreibung","inhaltsangabe","klappentext"],am:["im regal seit","hinzugefugt","hinzugefugt am"],id:["interne nummer nicht andern"]};
+  const kopfFeld=k=>{const s=platt(k).replace(/[^a-z0-9]+/g," ").trim();return Object.keys(NAMEN).find(f=>NAMEN[f].includes(s))};
+  const xml=s=>String(s).replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const sp=i=>{let s="";for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s};
+  const tag=d=>Math.round((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())-Date.UTC(1899,11,30))/864e5);
+  // --- ZIP
+  const TAB=new Uint32Array(256).map((_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^n>>>1:n>>>1;return n>>>0});
+  const crc=b=>{let c=~0;for(const x of b)c=TAB[(c^x)&255]^c>>>8;return ~c>>>0};
+  const durch=async(b,s)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(s)).arrayBuffer());
+  async function zip(dateien){
+    const teile=[],inhalt=[];let pos=0,cd=0;
+    for(const [n,t] of dateien){
+      const nb=new TextEncoder().encode(n),roh=new TextEncoder().encode(t);let d=roh,m=0;
+      try{d=await durch(roh,new CompressionStream("deflate-raw"));m=8}catch(e){d=roh}
+      const k=new DataView(new ArrayBuffer(26));[[0,20,2],[2,0x800,2],[4,m,2],[6,0,2],[8,0x5c21,2],[10,crc(roh),4],[14,d.length,4],[18,roh.length,4],[22,nb.length,2],[24,0,2]].forEach(([o,v,l])=>l===4?k.setUint32(o,v,true):k.setUint16(o,v,true));
+      const kopf=new Uint8Array(k.buffer),ende=new DataView(new ArrayBuffer(14));ende.setUint32(10,pos,true);
+      teile.push(new Uint8Array([80,75,3,4]),kopf,nb,d);inhalt.push(new Uint8Array([80,75,1,2,20,0]),kopf,new Uint8Array(ende.buffer),nb);
+      pos+=30+nb.length+d.length;cd+=46+nb.length;
+    }
+    const e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,dateien.length,true);e.setUint16(10,dateien.length,true);e.setUint32(12,cd,true);e.setUint32(16,pos,true);
+    return new Blob([...teile,...inhalt,e.buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  }
+  async function unzip(buf){
+    const v=new DataView(buf),b=new Uint8Array(buf),o=new Map();let e=buf.byteLength-22;
+    while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error("zip");
+    for(let i=0,p=v.getUint32(e+16,true),n=v.getUint16(e+10,true);i<n;i++){
+      const m=v.getUint16(p+10,true),gr=v.getUint32(p+20,true),voll=v.getUint32(p+24,true),nl=v.getUint16(p+28,true),ab=v.getUint32(p+42,true),name=new TextDecoder().decode(b.subarray(p+46,p+46+nl));
+      o.set(name.replace(/^\//,""),async()=>{if(voll>15e7)throw new Error("zu groß");const s=ab+30+v.getUint16(ab+26,true)+v.getUint16(ab+28,true),d=b.subarray(s,s+gr);return new TextDecoder().decode(m?await durch(d,new DecompressionStream("deflate-raw")):d)});
+      p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true);
+    }
+    return o;
+  }
+  // --- schreiben
+  async function schreiben(liste){
+    const kopf='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',M='xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',P="http://schemas.openxmlformats.org/package/2006/",O="http://schemas.openxmlformats.org/officeDocument/2006/relationships",letzte=sp(SP.length-1),n=liste.length+1;
+    const zelle=(w,i,z,s="")=>{const r=sp(i)+z;return w===""||w==null?"":w instanceof Date?`<c r="${r}" s="2"><v>${tag(w)}</v></c>`:typeof w==="number"?`<c r="${r}"><v>${w}</v></c>`:`<c r="${r}" t="inlineStr"${s||' s="3"'}><is><t xml:space="preserve">${xml(w)}</t></is></c>`};
+    const spalte=k=>sp(SP.findIndex(s=>s[0]===k)),wahl=(k,l)=>`<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="${k}" error="Bitte einen Eintrag aus der Liste wählen." sqref="${spalte(k)}2:${spalte(k)}${n+1000}"><formula1>${l}</formula1></dataValidation>`;
+    const blatt=`${kopf}<worksheet ${M}><sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>${SP.map((s,i)=>`<col min="${i+1}" max="${i+1}" width="${s[1]}" customWidth="1"/>`).join("")}</cols><sheetData><row r="1" ht="22" customHeight="1">${SP.map((s,i)=>zelle(s[0],i,1,' s="1"')).join("")}</row>${liste.map((x,z)=>`<row r="${z+2}" ht="16" customHeight="1">${SP.map((s,i)=>zelle(s[2](x),i,z+2)).join("")}</row>`).join("")}</sheetData><autoFilter ref="A1:${letzte}${n}"/><dataValidations count="3">${wahl("Buchart",`Listen!$A$1:$A$${ARTEN.length}`)}${wahl("Gelesen",`Listen!$B$1:$B$${STAND.length}`)}<dataValidation type="whole" allowBlank="1" showErrorMessage="1" errorTitle="Sterne" error="Bitte eine Zahl von 1 bis 5." sqref="${spalte("Sterne")}2:${spalte("Sterne")}${n+1000}"><formula1>1</formula1><formula2>5</formula2></dataValidation></dataValidations></worksheet>`;
+    const listen=`${kopf}<worksheet ${M}><sheetData>${ARTEN.map((a,i)=>`<row r="${i+1}">${zelle(a,0,i+1)}${STAND[i]?zelle(STAND[i],1,i+1):""}</row>`).join("")}</sheetData></worksheet>`;
+    return zip([
+      ["[Content_Types].xml",`${kopf}<Types xmlns="${P}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${[1,2].map(i=>`<Override PartName="/xl/worksheets/sheet${i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+      ["_rels/.rels",`${kopf}<Relationships xmlns="${P}relationships"><Relationship Id="rId1" Type="${O}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+      ["xl/workbook.xml",`${kopf}<workbook ${M} xmlns:r="${O}"><sheets><sheet name="Bücher" sheetId="1" r:id="rId1"/><sheet name="Listen" sheetId="2" state="hidden" r:id="rId2"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'Bücher'!$A$1:$${letzte}$${n}</definedName></definedNames></workbook>`],
+      ["xl/_rels/workbook.xml.rels",`${kopf}<Relationships xmlns="${P}relationships">${[1,2].map(i=>`<Relationship Id="rId${i}" Type="${O}/worksheet" Target="worksheets/sheet${i}.xml"/>`).join("")}<Relationship Id="rId3" Type="${O}/styles" Target="styles.xml"/></Relationships>`],
+      ["xl/styles.xml",`${kopf}<styleSheet ${M}><numFmts count="1"><numFmt numFmtId="164" formatCode="dd\\.mm\\.yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2A7D54"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf fontId="1" fillId="2" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left"/></xf><xf numFmtId="49" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Standard" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+      ["xl/worksheets/sheet1.xml",blatt],["xl/worksheets/sheet2.xml",listen]]);
+  }
+  // --- lesen: erstes Blatt als Tabelle aus Texten
+  async function tabelle(buf){
+    const z=await unzip(buf),dom=async n=>z.has(n)?new DOMParser().parseFromString(await z.get(n)(),"text/xml"):null,alle=(d,t)=>d?[...d.getElementsByTagNameNS("*",t)]:[];
+    const wb=await dom("xl/workbook.xml"),rel=await dom("xl/_rels/workbook.xml.rels");if(!wb)throw new Error("keine Mappe");
+    const s=alle(wb,"sheet")[0],rid=[...s.attributes].find(a=>a.localName==="id")?.value,ziel=alle(rel,"Relationship").find(r=>r.getAttribute("Id")===rid)?.getAttribute("Target")||"worksheets/sheet1.xml";
+    const text=e=>alle(e,"t").filter(t=>t.parentNode.localName!=="rPh").map(t=>t.textContent).join(""),gem=alle(await dom("xl/sharedStrings.xml"),"si").map(text);
+    const blatt=await dom(ziel.startsWith("/")?ziel.slice(1):"xl/"+ziel);
+    return alle(blatt,"row").map(r=>{const o=[];let i=-1;for(const c of alle(r,"c")){
+      const a=(c.getAttribute("r")||"").match(/^[A-Z]+/)?.[0];i=a?[...a].reduce((n,x)=>n*26+x.charCodeAt(0)-64,0)-1:i+1;
+      const t=c.getAttribute("t"),v=alle(c,"v")[0]?.textContent??"";o[i]=(t==="s"?gem[+v]:t==="inlineStr"?text(c):t==="e"?"":!t||t==="n"?(v&&isFinite(v)&&Number.isInteger(+v)?(+v).toFixed(0):v):v)?.trim()||""}return o});
+  }
+  const zahl=s=>{const n=parseFloat(String(s).replace(",","."));return Number.isFinite(n)?n:0};
+  function art(s){const p=platt(s).trim();return ARTEN.find(a=>platt(a)===p)||{krimi:"Krimi und Thriller",thriller:"Krimi und Thriller","sci-fi":"Science-Fiction",scifi:"Science-Fiction","science fiction":"Science-Fiction",mangas:"Manga",comics:"Comic",romane:"Roman",sachbucher:"Sachbuch",kinderbucher:"Kinderbuch",jugendbucher:"Jugendbuch",kochbucher:"Kochbuch",lyrik:"Lyrik und Theater"}[p]||""}
+  function leute(s,alt){
+    const n=new Map((alt?.a||[]).map(x=>[name(x),x]));let t=s.split(";");
+    if(t.length===1&&s.includes(",")&&!n.has(s)){const k=s.split(",").map(x=>x.trim());t=k.length===2&&!k[0].includes(" ")?[s]:k}   // „Herbert, Frank“ ist einer, „Anna Mai, Bo Li“ sind zwei
+    return eindeutig(t).map(x=>n.get(x)||dreh(x));
+  }
+  function datum(s){let m=String(s).match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);if(m)return new Date(+m[3],m[2]-1,+m[1],12).getTime();m=String(s).match(/^(\d{4})-(\d\d)-(\d\d)/);if(m)return new Date(+m[1],m[2]-1,+m[3],12).getTime();const n=zahl(s);return n>20000&&n<80000?new Date(1899,11,30+Math.floor(n),12).getTime():0}
+  // vergleicht die Datei mit dem Regal und sagt, was sich ändern würde; leere Zellen ändern nichts
+  async function pruefen(datei){
+    const tab=await tabelle(await datei.arrayBuffer()),k=tab.slice(0,15).findIndex(z=>z.some(c=>["t","isbn"].includes(kopfFeld(c||""))));
+    if(k<0)return {fehler:"In der Datei fehlt eine Spalte „Titel“ oder „ISBN“. Die Überschriften müssen in einer der ersten Zeilen stehen."};
+    const felder={};tab[k].forEach((c,i)=>{const f=kopfFeld(c||"");if(f&&!(f in felder))felder[f]=i});
+    const e={neu:[],anders:[],gleich:0,isbn:[],leer:0},da=new Map(buecher().map(x=>[x.id,x])),gesehen=new Set(),schl=(t,a)=>platt(t)+"|"+platt(a[0]||"");
+    const nachIsbn=new Map([...da.values()].filter(x=>x.isbn).map(x=>[x.isbn,x])),nachTitel=new Map([...da.values()].map(x=>[schl(x.t,x.a),x]));
+    tab.slice(k+1).forEach((z,nr)=>{
+      const w=f=>f in felder?z[felder[f]]||"":"";let isbn="";
+      if(!z.some(Boolean))return;
+      if(w("isbn")){let r=w("isbn").replace(/[\s-]/g,"");if(/^\d{7,9}$/.test(r))r=r.padStart(10,"0");isbn=isbnAus(r)?.isbn||"";if(!isbn)e.isbn.push(k+nr+2)}   // Excel verschluckt führende Nullen
+      const alt=da.get(w("id"))||nachIsbn.get(isbn)||(w("t")&&nachTitel.get(schl(w("t"),leute(w("a")))))||null;
+      if(!alt&&!w("t")&&!isbn){e.leer++;return}
+      const x=alt?{...alt}:{am:Date.now(),t:w("t")||"ISBN "+isbn,...(isbn?w("t")?{mehr:1}:{offen:1}:{})};
+      for(const f of ["t","u","reihe","band","verlag","spr","ausgabe","notiz","text"])if(w(f))x[f]=w(f);
+      if(isbn&&!(alt&&nachIsbn.has(isbn)&&nachIsbn.get(isbn)!==alt))x.isbn=isbn;
+      if(w("a"))x.a=leute(w("a"),alt);if(w("g"))x.g=eindeutig(w("g").split(/[,;]/));if(w("w"))x.w=eindeutig(w("w").split(/[,;]/));
+      if(w("art")){const a=art(w("art"));if(a)x.art=a;else if(!alt)x.g=eindeutig([...(x.g||[]),w("art")])}
+      if(w("jahr"))x.jahr=(w("jahr").match(/\d{4}/)||[""])[0]||x.jahr;if(w("seiten"))x.seiten=Math.round(zahl(w("seiten")))||x.seiten;
+      if(w("stand")){const s=platt(w("stand"));x.stand=/^(ungelesen|nein|0|offen)/.test(s)?0:/gerade|begonnen|angefangen/.test(s)?1:/^(gelesen|ja|x|1|2|wahr|true|fertig)/.test(s)?2:x.stand}
+      if(w("sterne")){const s=(w("sterne").match(/[★*]/g)||[]).length||Math.round(zahl(w("sterne")));if(s>=1&&s<=5)x.sterne=s}
+      if(w("am")){const d=datum(w("am"));if(d&&!(alt&&tag(new Date(d))===tag(new Date(alt.am))))x.am=d}
+      if(w("text")&&w("text")!==alt?.text)x.textda=1;
+      const id=alt?.id||isbn||"x"+Date.now().toString(36)+nr.toString(36)+Math.random().toString(36).slice(2,6),v=pruefeBuch(x,id);
+      if(gesehen.has(id)||!alt&&gesehen.has(schl(v.t,v.a))&&!isbn)return;gesehen.add(id);gesehen.add(schl(v.t,v.a));
+      if(!alt)e.neu.push(v);else if(J(v)===J(pruefeBuch(alt,id)))e.gleich++;else e.anders.push(v);
+    });
+    return e;
+  }
+  return {schreiben,pruefen};
+})();
+async function speichereDatei(blob,n){
+  // iPhone-Apps vom Startbildschirm können nicht herunterladen, dort über „Teilen“ in Dateien sichern
+  if("standalone" in navigator&&navigator.canShare){const f=new File([blob],n,{type:blob.type});if(navigator.canShare({files:[f]}))try{return await navigator.share({files:[f]})}catch(e){if(e.name==="AbortError")return}}
+  const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(u),20000);
+}
+let excelPlan=null;
+async function excelLaden(datei){
+  const m=t=>$("#xmeldung").innerHTML=t;excelPlan=null;m("Lese die Datei …");
+  let e;try{e=await Excel.pruefen(datei)}catch(x){console.error(x);if(["NotReadableError","NotFoundError"].includes(x.name))return m("Die Datei ist gerade gesperrt. Schließe sie in Excel und lade sie dann noch einmal.");return m("Diese Datei lässt sich nicht lesen. Speichere sie in Excel als „Excel-Arbeitsmappe (.xlsx)“.")}
+  if(e.fehler)return m(txt(e.fehler));
+  const n=(z,eins,viele)=>z===1?eins:viele.replace("#",z),zeilen=[e.neu.length&&n(e.neu.length,"1 neues Buch","# neue Bücher"),e.anders.length&&n(e.anders.length,"1 geändertes Buch","# geänderte Bücher"),e.gleich&&n(e.gleich,"1 unverändertes Buch","# unveränderte Bücher")].filter(Boolean).join(", ");
+  const hin=[e.isbn.length&&`In Zeile ${e.isbn.slice(0,8).join(", ")}${e.isbn.length>8?" und weiteren":""} stimmt die ISBN nicht, sie wird ausgelassen.`,e.leer&&n(e.leer,"1 Zeile ohne Titel und ISBN wird übersprungen.","# Zeilen ohne Titel und ISBN werden übersprungen.")].filter(Boolean).join(" ");
+  if(!e.neu.length&&!e.anders.length)return m(txt([zeilen?zeilen+". Es gibt nichts zu übernehmen.":"In der Datei stehen keine Bücher.",hin].filter(Boolean).join(" ")));
+  excelPlan=e;m(`<strong>${txt(zeilen)}.</strong> ${txt(hin)}<br>${e.anders.length?`Geändert: ${txt(e.anders.slice(0,5).map(x=>"„"+x.t+"“").join(", "))}${e.anders.length>5?" und weitere":""}.<br>`:""}<span class="reihe2" style="margin-top:12px"><button class="knopf" data-tun="xja">Übernehmen</button><button class="knopf zweit" data-tun="xnein">Abbrechen</button></span>`);
+}
+async function excelUebernehmen(){
+  const e=excelPlan;excelPlan=null;if(!e)return;const t=Date.now(),l=[...e.neu,...e.anders],vorher=l.map(x=>[x.id,buch(x.id)]);
+  await schreibe(l.map(v=>({k:"buch/"+v.id,v,t,s:1})));Abgleich.bald(1200);zeichne();
+  $("#xmeldung").textContent=(l.length===1?"1 Buch wurde übernommen.":l.length+" Bücher wurden übernommen.")+(e.neu.some(x=>x.isbn)?" Fehlende Angaben und Cover lädt die App jetzt nach.":"");
+  $("#einst").close();melde($("#xmeldung").textContent,async()=>{const t=Date.now();await schreibe(vorher.map(([id,v])=>({k:"buch/"+id,v,t,s:1})));Abgleich.bald(1200);zeichne()});
+  nachholen();
 }
 
 /* ---------- Abgleich über das eigene Google-Skript ---------- */
@@ -737,6 +872,8 @@ function einstellungen(meldung=""){
    :`<p class="leise">Damit PC und Handy dasselbe Regal zeigen. Füge den Link vom anderen Gerät ein. Beim ersten Gerät trägst du Adresse und Schlüssel aus der Anleitung ein.</p>
      <form id="gform"><div class="felder"><label>Link oder Web-App-Adresse<input id="gurl" autocomplete="off" spellcheck="false" required></label><label>Schlüssel (beim Link leer lassen)<input id="gkey" type="password" autocomplete="off"></label></div><div class="reihe2"><button class="knopf" id="gknopf">Verbinden</button></div></form>`}
    <p class="meldung" id="gmeldung" role="status">${txt(meldung)}</p>
+   <h3>Excel</h3><p class="leise">Speichert dein Regal als Excel-Tabelle. Du kannst sie bearbeiten oder neue Zeilen anfügen und wieder laden. Bei neuen Büchern reicht die ISBN.</p>
+   <div class="reihe2" style="margin-top:0"><button class="knopf zweit" data-tun="xaus">Als Excel speichern</button><button class="knopf zweit" data-tun="xein">Excel laden</button></div><input type="file" id="xdatei" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><p class="meldung" id="xmeldung" role="status"></p>
    <h3>Sicherung</h3><p class="leise">Speichert alle Bücher mit Bewertungen, Notizen und Covern in einer Datei.</p>
    <div class="reihe2" style="margin-top:0"><button class="knopf zweit" data-tun="sichern">Sicherung speichern</button><button class="knopf zweit" data-tun="laden">Sicherung laden</button></div><input type="file" id="sdatei" accept=".json,application/json" hidden><button class="zu" aria-label="Schließen">×</button>`;
   if(!d.open)d.showModal();
@@ -744,10 +881,13 @@ function einstellungen(meldung=""){
 async function einstTun(was,b){
   if(was==="jetzt"){b.disabled=true;await Abgleich.lauf();return einstellungen()}
   if(was==="trennen"){if(!b.dataset.sicher){b.dataset.sicher=1;b.textContent="Wirklich trennen?";return}await Abgleich.trennen();return einstellungen("Getrennt. Die Bücher bleiben auf diesem Gerät.")}
+  if(was==="xein")return $("#xdatei").click();
+  if(was==="xja")return excelUebernehmen();
+  if(was==="xnein"){excelPlan=null;return $("#xmeldung").textContent="Nichts übernommen."}
+  if(was==="xaus"){const l=buecher().sort((a,b)=>vergl(ohneArtikel(a.t),ohneArtikel(b.t)));if(!l.length)return $("#xmeldung").textContent="Dein Regal ist noch leer.";return speichereDatei(await Excel.schreiben(l),`Buch-Bibliothek ${new Date().toLocaleDateString("sv")}.xlsx`)}
   if(was==="laden")return $("#sdatei").click();
   if(was==="sichern"){
-    const u=URL.createObjectURL(new Blob([J({art:"buch-bibliothek",r:[...R.values()].filter(e=>e.v&&/^(buch|bild)\//.test(e.k)).map(({k,v})=>({k,v}))})],{type:"application/json"})),a=document.createElement("a");
-    a.href=u;a.download=`Buch-Bibliothek ${new Date().toLocaleDateString("sv")}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(u),5000);return}
+return speichereDatei(new Blob([J({art:"buch-bibliothek",r:[...R.values()].filter(e=>e.v&&/^(buch|bild)\//.test(e.k)).map(({k,v})=>({k,v}))})],{type:"application/json"}),`Buch-Bibliothek ${new Date().toLocaleDateString("sv")}.json`)}
   const l=Abgleich.link();if(was==="teilen")return navigator.share({title:"Buch-Bibliothek",url:l}).catch(()=>{});
   try{await navigator.clipboard.writeText(l);b.textContent="Kopiert"}catch(e){$("#glink").select();$("#gmeldung").textContent="Kopiere den markierten Link bitte von Hand."}
 }
@@ -793,6 +933,7 @@ document.addEventListener("click",ev=>{
   if(b=z("[data-wort]")){$("#buch").close();$("#neu").close();Object.assign(F,{art:"",genre:"",autor:"",stand:""});$("#suche").value=b.dataset.wort;zeichne();return scrollTo(0,0)}
   if(b=z("[data-tun]"))return einstTun(b.dataset.tun,b);
   if(b=z("[data-stand],[data-stern]")){const id=$("#buch").dataset.id,x=buch(id);x&&setze("buch/"+id,{...x,...(b.dataset.stand?{stand:+b.dataset.stand}:{sterne:x.sterne===+b.dataset.stern?0:+b.dataset.stern,stand:x.stand||2})}).then(()=>{const s=b.dataset.stand?`[data-stand="${b.dataset.stand}"]`:`[data-stern="${b.dataset.stern}"]`;auffrischen(id);$("#buch "+s)?.focus()});return}
+  if(b=z(".ruecken"))if(ev.pointerType==="touch"||ev.pointerType==="pen"||matchMedia("(hover:none)").matches)return antippen(b);
   if(b=z("[data-buch]"))return detail(b.dataset.buch);
 });
 document.addEventListener("submit",ev=>{
@@ -812,6 +953,7 @@ document.addEventListener("change",async ev=>{
   else if(e.id==="sort"){EINST.sort=e.value;try{localStorage.setItem("buch-ansicht",J(EINST))}catch(x){}}
   else if(e.id==="bnotiz"){const id=$("#buch").dataset.id,x=buch(id);if(x)setze("buch/"+id,{...x,notiz:e.value.trim()});return}
   else if(d&&e.id==="kdatei"){e.value="";return ausFoto(d)}
+  else if(d&&e.id==="xdatei"){e.value="";return excelLaden(d)}
   else if(d&&e.id==="sdatei"){e.value="";return sicherungLaden(d)}
   else if(d&&e.id==="cdatei"){const id=$("#buch").dataset.id;let b=null;try{b=await verkleinern(d)}catch(x){}if(!b)return melde("Dieses Bild lässt sich nicht verwenden.");await setze("bild/"+id,{...b,eigen:1});return auffrischen(id)}
   else if(d&&e.id==="fdatei"){try{formBild=await verkleinern(d)}catch(x){formBild=null}$("#fbildtext").textContent=formBild?"Übernommen":"Dieses Bild lässt sich nicht öffnen.";return}
@@ -821,11 +963,19 @@ document.addEventListener("change",async ev=>{
 let suchUhr=0;$("#suche").addEventListener("input",()=>{clearTimeout(suchUhr);suchUhr=setTimeout(zeichne,120)});
 $("#neu").addEventListener("close",kameraAus);
 // Das Cover kommt erst beim Zeigen an den Buchrücken; am rechten Rand rückt das Buch nach innen
-document.addEventListener("pointerover",ev=>{
-  const r=ev.pointerType==="mouse"&&ev.target.closest?.(".ruecken");if(!r||r.querySelector(".cover"))return;
-  const x=buch(r.dataset.buch);if(!x)return;const v=bild(x.id)?.v||.65;
+function mitCover(r){
+  const x=buch(r.dataset.buch);if(!x||r.querySelector(".cover"))return;const v=bild(x.id)?.v||.65;
   r.querySelector(".huelle").insertAdjacentHTML("beforeend",cover(x));r.style.setProperty("--x",Math.min(0,document.documentElement.clientWidth-r.getBoundingClientRect().right-r.offsetHeight*v-20)+"px");
-});
+}
+document.addEventListener("pointerover",ev=>{const r=ev.pointerType==="mouse"&&ev.target.closest?.(".ruecken");if(r)mitCover(r)});
+// Am Handy: Antippen zieht das Buch mit Cover heraus, danach öffnet es sich. Ein zweites Tippen öffnet sofort.
+let tippUhr=0;
+function antippen(r){
+  const id=r.dataset.buch,auf=()=>{clearTimeout(tippUhr);detail(id);$("#buch").addEventListener("close",()=>r.classList.remove("raus"),{once:true})};
+  if(r.classList.contains("raus"))return auf();
+  clearTimeout(tippUhr);document.querySelector(".ruecken.raus")?.classList.remove("raus");
+  mitCover(r);r.offsetWidth;r.classList.add("raus");tippUhr=setTimeout(()=>{if(!document.querySelector("dialog[open]"))auf()},1300);
+}
 addEventListener("hashchange",linkPruefen);
 addEventListener("online",()=>{Abgleich.bald(300);nachholen()});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)Abgleich.bald(100);else if([...R.values()].some(e=>e.s))Abgleich.lauf()});
